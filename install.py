@@ -18,7 +18,7 @@ for src in paths:
     dst = home / src.relative_to(root)
     data = src.read_bytes()
     if src.name == "models.ini":
-        data = data.replace(b"@HOME@", bytes(home))
+        data = data.replace(b"/home/blaise/", bytes(home) + b"/")
     if dst.is_file() and dst.read_bytes() == data:
         continue
     if dst.exists() or dst.is_symlink():
