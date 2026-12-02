@@ -1,0 +1,35 @@
+- name: Check for llama.cpp
+  ansible.builtin.stat:
+    path: "{{ ansible_facts['env']['HOME'] }}/.llama-app/llama"
+  register: llama_bin
+
+- name: Install llama.cpp
+  ansible.builtin.shell: set -o pipefail; curl -fsSL https://llama.app/install.sh | sh
+  args:
+    executable: /bin/bash
+  environment:
+    LLAMA_VERSION: "{{ llama_version }}"   # empty: the latest
+  when: llama_update | bool or not llama_bin.stat.exists
+  register: llama_install
+
+# Models live on a native Linux filesystem: the NTFS files disk can't hold the
+# symlinks Hugging Face's cache needs (ntfs3 shows them as unreadable stubs).
+- name: Create the model cache
+  ansible.builtin.file:
+    path: "{{ ansible_facts['env']['HOME'] }}/.local/share/huggingface"
+    state: directory
+    mode: "0755"
+
+- name: Link ~/.cache/huggingface to the model cache
+  ansible.builtin.file:
+    src: "{{ ansible_facts['env']['HOME'] }}/.local/share/huggingface"
+    dest: "{{ ansible_facts['env']['HOME'] }}/.cache/huggingface"
+    state: link
+
+# Home Manager links the unit and enables it (default.target.wants)
+- name: Start llama-serve, restarting it onto a new binary
+  ansible.builtin.systemd:
+    name: llama-serve.service
+    scope: user
+    daemon_reload: true
+    state: "{{ 'restarted' if llama_install.changed else 'started' }}"
