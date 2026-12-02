@@ -117,7 +117,7 @@ class Server:
         self.log = tempfile.NamedTemporaryFile("w+", prefix="tune-ctx-", suffix=".log")
 
     def __enter__(self):
-        self.proc = subprocess.Popen(self.args, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        self.proc = subprocess.Popen(self.args, cwd=HOME, stdout=self.log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         return self
 
     def __exit__(self, *exc):
