@@ -1,0 +1,9 @@
+[Unit]
+Description=Add up the tokens llama-serve handled
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/llama-tokens collect
+Nice=10
+# A run every minute would otherwise fill the log with start and stop lines
+LogLevelMax=warning

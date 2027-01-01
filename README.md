@@ -13,12 +13,16 @@ python3 install.py server
 export PATH="$HOME/.local/bin:$PATH"
 ~/.llama-app/llama download -hf Qwen/Qwen3-14B-GGUF:Q4_K_M
 systemctl --user daemon-reload
-systemctl --user enable --now llama-serve.service
+systemctl --user enable --now llama-serve.service llama-tokens.timer
 source ~/.local/lib/llama.sh
 llama_curl -fsS http://127.0.0.1:9931/models
 ```
 
 Choose additional download IDs from the section headings in `.config/llama-serve/models.ini`. For the exact original model inventory, copy the original host's Hugging Face cache (preserving symlinks) into `~/.cache/huggingface` and its converted GGUF files into `~/.local/share/llama-convert/out`. The Qwen local presets and Gemma 12B draft model depend on the specific files named in the preset. The service generates a private API key on first start.
+
+### Token usage
+
+`llama-tokens [DAYS]` shows requests, prompt tokens processed and tokens generated per day and model, for all clients of this server. Prompt tokens reused from the cache aren't counted. `llama-tokens.timer` adds up the server's log every minute, so the totals outlive the log. They are in `~/.local/state/llama-tokens/`, also as Prometheus text (`metrics.prom`). To stop counting: `systemctl --user stop llama-tokens.timer`.
 
 ## Choosing a model
 

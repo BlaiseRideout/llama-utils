@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Count the tokens llama-serve handles, per day and model.
+
+  llama-tokens [DAYS]     show the last DAYS days (default 14)
+  llama-tokens collect    add new log entries to the totals (llama-tokens.timer does this every minute)
+
+The counts come from the timing lines llama.cpp writes to the journal for each finished request, so nothing polls the
+server or keeps a model awake. "in" is the prompt tokens it had to process: those reused from its cache aren't counted.
+Totals: ~/.local/state/llama-tokens/totals.json. metrics.prom beside it has the same sums as Prometheus counters.
+"""
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "llama-tokens"
+TOTALS = STATE / "totals.json"
+PROM = STATE / "metrics.prom"
+# Each model runs in a process of its own; the router puts that process's port in front of its lines.
+LOAD = re.compile(r"^\[(\d+)\] .*load_model: loading model '(.+)'")
+TIMING = re.compile(r"^\[(\d+)\] .*print_timing: .*\|\s+(prompt eval|eval) time =.*?/\s*(\d+) tokens")
+
+
+def write(path, text):
+    tmp = path.with_suffix(".tmp")
+    with open(tmp, "w") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(path)
+
+
+def collect():
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / "lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(TOTALS.read_text()) if TOTALS.exists() else {"cursor": None, "ports": {}, "days": {}}
+        cmd = ["journalctl", "--user", "-u", "llama-serve", "--no-pager", "-q", "-o", "json",
+               "--output-fields=MESSAGE"]
+        if state["cursor"]:
+            cmd.append("--after-cursor=" + state["cursor"])
+        out = subprocess.run(cmd, stdout=subprocess.PIPE, check=True).stdout
+        for line in out.splitlines():
+            entry = json.loads(line)
+            state["cursor"] = entry["__CURSOR"]
+            message = entry.get("MESSAGE")
+            if isinstance(message, list):   # journald's form for text that isn't plain UTF-8
+                message = bytes(message).decode(errors="replace")
+            if not message:
+                continue
+            if m := LOAD.match(message):
+                # Presets that point at a local file are logged by path; the file name is enough.
+                state["ports"][m[1]] = Path(m[2]).stem if m[2].endswith(".gguf") else m[2]
+            elif m := TIMING.match(message):
+                day = datetime.datetime.fromtimestamp(int(entry["__REALTIME_TIMESTAMP"]) / 1e6).date().isoformat()
+                model = state["ports"].get(m[1], "unknown")
+                count = state["days"].setdefault(day, {}).setdefault(model, {"requests": 0, "in": 0, "out": 0})
+                if m[2] == "eval":
+                    count["requests"] += 1
+                    count["out"] += int(m[3])
+                else:
+                    count["in"] += int(m[3])
+        # One file holds the position and the totals, so an interrupted run neither loses nor repeats entries.
+        write(TOTALS, json.dumps(state, indent=1))
+        write(PROM, prom(state))
+    return state
+
+
+def prom(state):
+    sums = {}
+    for models in state["days"].values():
+        for model, count in models.items():
+            total = sums.setdefault(model, {"requests": 0, "in": 0, "out": 0})
+            for key in total:
+                total[key] += count[key]
+    lines = []
+    for name, key, text in (("llama_prompt_tokens_total", "in", "Prompt tokens processed"),
+                            ("llama_generated_tokens_total", "out", "Tokens generated"),
+                            ("llama_requests_total", "requests", "Finished requests")):
+        lines += [f"# HELP {name} {text}.", f"# TYPE {name} counter"]
+        for model, count in sorted(sums.items()):
+            label = model.replace("\\", r"\\").replace('"', r"\"")
+            lines.append(f'{name}{{model="{label}"}} {count[key]}')
+    return "\n".join(lines) + "\n"
+
+
+def show(state, days):
+    rows = []
+    for day in sorted(state["days"])[-days:]:
+        models = state["days"][day]
+        if len(models) > 1:
+            rows.append((day, "all models", *(sum(c[k] for c in models.values()) for k in ("requests", "in", "out"))))
+        for model, c in sorted(models.items(), key=lambda item: -item[1]["in"] - item[1]["out"]):
+            rows.append(("" if len(models) > 1 else day, model, c["requests"], c["in"], c["out"]))
+    if not rows:
+        print("Nothing counted yet.")
+        return
+    width = max(len(r[1]) for r in rows)
+    print(f"{'day':<10}  {'model':<{width}}  {'requests':>8}  {'in':>12}  {'out':>12}")
+    for day, model, requests, tokens_in, tokens_out in rows:
+        print(f"{day:<10}  {model:<{width}}  {requests:>8,}  {tokens_in:>12,}  {tokens_out:>12,}")
+
+
+args = sys.argv[1:]
+if args == ["collect"]:
+    collect()
+elif not args or (len(args) == 1 and args[0].isdigit() and int(args[0])):
+    show(collect(), int(args[0]) if args else 14)
+else:
+    sys.exit(__doc__.strip())

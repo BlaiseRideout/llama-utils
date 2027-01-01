@@ -13,6 +13,8 @@ paths = [*sorted((root / ".local/bin").iterdir()), root / ".local/lib/llama.sh",
          root / ".pi/agent/extensions/llama-current-model.ts"]
 if args.role == "server":
     paths += [root / ".config/systemd/user/llama-serve.service",
+              root / ".config/systemd/user/llama-tokens.service",
+              root / ".config/systemd/user/llama-tokens.timer",
               root / ".config/llama-serve/models.ini"]
 for src in paths:
     dst = home / src.relative_to(root)

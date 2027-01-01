@@ -1,0 +1,9 @@
+[Unit]
+Description=Count llama-serve's tokens every minute
+
+[Timer]
+OnStartupSec=1min
+OnCalendar=minutely
+
+[Install]
+WantedBy=timers.target

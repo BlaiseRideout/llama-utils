@@ -46,6 +46,7 @@ sbx-llama --remote -m "<model id>" -H opencode -n balanced
   2. Unload and reload the model.
   Do not put sampling or `--fit-ctx` flags in `llama-serve.service` — unit flags override presets.
 - **Sync opencode:** Run `opencode-llama-sync` (then `opencode reload`) after adding/changing models.
+- **Token usage:** `llama-tokens [DAYS]` (server host) shows requests and tokens per day and model. `llama-tokens.timer` reads them from the journal every minute, so it never wakes a model.
 - **Remove a model:** No API; ask first, then delete `~/.cache/huggingface/hub/models--<org>--<repo>`.
 
 ## Tool Integrations
